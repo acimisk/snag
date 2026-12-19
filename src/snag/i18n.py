@@ -15,7 +15,9 @@ MESSAGES = {
             "Error: GEMINI_API_KEY not found!\n"
             'Fix: Run `export GEMINI_API_KEY="..."` in your shell or add it to `.env`.'
         ),
-        "err_not_git": "Error: Current directory is not a Git repository.",
+        "err_not_git": "Error: Current directory is not a Git repository. (Tip: use `snag --path <file_or_dir>` to scan without Git.)",
+        "err_path_not_found": "Error: Target path does not exist: {path}",
+        "no_path_files": "✔ No scannable source files found under `{path}`.",
         "err_no_git": "Error: 'git' executable not found on PATH.",
         "err_analysis": "Error: Analysis failed -> {err}",
         "err_backup_read": "Error: Could not read backup file -> {err}",

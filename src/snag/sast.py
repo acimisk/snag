@@ -194,6 +194,141 @@ def get_git_diff(
         sys.exit(1)
 
 
+
+IGNORED_SCAN_DIRS = {
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "coverage",
+    ".idea",
+    ".vscode",
+}
+
+IGNORED_SCAN_FILENAMES = {
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "Cargo.lock",
+    "composer.lock",
+    ".snag-last-backup.json",
+}
+
+IGNORED_SCAN_SUFFIXES = {
+    ".map",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".svg",
+    ".pdf",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".rar",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".pyc",
+    ".pyo",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".mp3",
+    ".mp4",
+    ".mov",
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+}
+
+MAX_PATH_FILE_BYTES = 512 * 1024
+
+
+def _is_scannable_file(file_path: Path) -> bool:
+    name = file_path.name
+    if name in IGNORED_SCAN_FILENAMES:
+        return False
+    lower_name = name.lower()
+    if lower_name.endswith(".min.js") or lower_name.endswith(".min.css"):
+        return False
+    if file_path.suffix.lower() in IGNORED_SCAN_SUFFIXES:
+        return False
+    try:
+        size = file_path.stat().st_size
+        if size == 0 or size > MAX_PATH_FILE_BYTES:
+            return False
+        sample = file_path.read_bytes()[:4096]
+        if b"\x00" in sample:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def build_path_diff(
+    target_path: Path, lang: str = DEFAULT_LANG
+) -> tuple[str, Path, str]:
+    """Git olmadan tek bir dosya veya klasörden sentetik unified diff üretir."""
+    resolved = target_path.resolve()
+    if not resolved.exists():
+        print(msg("err_path_not_found", lang, path=target_path), file=sys.stderr)
+        sys.exit(1)
+
+    if resolved.is_file():
+        scan_root = resolved.parent
+        files = [resolved] if _is_scannable_file(resolved) else []
+        scope = f"path:{resolved.name}"
+    else:
+        scan_root = resolved
+        files = []
+        for root_str, dirnames, filenames in os.walk(resolved):
+            dirnames[:] = sorted(
+                d for d in dirnames if d not in IGNORED_SCAN_DIRS and not d.endswith(".egg-info")
+            )
+            for fname in sorted(filenames):
+                fpath = Path(root_str) / fname
+                if _is_scannable_file(fpath):
+                    files.append(fpath)
+        scope = f"path:{resolved.name}/"
+
+    chunks: list[str] = []
+    for fpath in files:
+        rel = fpath.relative_to(scan_root).as_posix()
+        try:
+            content = fpath.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        file_lines = content.splitlines()
+        if not file_lines:
+            continue
+        header = (
+            f"diff --git a/{rel} b/{rel}\n"
+            f"--- /dev/null\n"
+            f"+++ b/{rel}\n"
+            f"@@ -0,0 +1,{len(file_lines)} @@"
+        )
+        body = "\n".join(f"+{ln}" for ln in file_lines)
+        chunks.append(f"{header}\n{body}")
+
+    return "\n\n".join(chunks), scan_root, scope
+
+
 def detect_local_hints(diff_text: str) -> list[dict]:
     """
     Diff içindeki eklenen (+) satırlarda yüksek sinyalli güvenlik kalıplarını

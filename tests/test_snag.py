@@ -482,3 +482,45 @@ def test_analyze_diff_ollama_connection_error(monkeypatch):
             ollama_url="http://localhost:11434",
         )
     assert "ollama serve" in str(exc.value)
+
+
+def test_build_path_diff_single_file_and_local_hints(tmp_path):
+    target = tmp_path / "auth.js"
+    target.write_text(
+        "const JWT_SECRET = process.env.JWT_SECRET || 'fallback-123';\n"
+        "const q = `SELECT * FROM users WHERE email = '${email}'`;\n",
+        encoding="utf-8",
+    )
+
+    diff, scan_root, scope = cli.build_path_diff(target)
+    assert scan_root == tmp_path.resolve()
+    assert scope == "path:auth.js"
+    assert "+++ b/auth.js" in diff
+
+    hints = cli.detect_local_hints(diff)
+    rule_ids = {h["rule_id"] for h in hints}
+    assert "APPSEC-SECRET" in rule_ids
+    assert "APPSEC-SQLI" in rule_ids
+
+
+def test_build_path_diff_directory_skips_ignored_and_binary(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("import os\nos.system(cmd)\n", encoding="utf-8")
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "index.js").write_text("eval(x)\n", encoding="utf-8")
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "app.min.js").write_text("eval(x)\n", encoding="utf-8")
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00")
+
+    diff, scan_root, scope = cli.build_path_diff(tmp_path)
+    assert scan_root == tmp_path.resolve()
+    assert scope.startswith("path:")
+    assert "+++ b/src/app.py" in diff
+    assert "node_modules" not in diff
+    assert "app.min.js" not in diff
+    assert "logo.png" not in diff
+
+
+def test_get_backup_path_non_git_directory(tmp_path):
+    backup_path = cli.get_backup_path(tmp_path)
+    assert backup_path == tmp_path / f".{cli.BACKUP_FILENAME}"

@@ -37,7 +37,9 @@ def get_backup_path(git_root: Path) -> Path:
             return git_dir / BACKUP_FILENAME
     except FileNotFoundError:
         pass
-    return git_root / ".git" / BACKUP_FILENAME
+    if (git_root / ".git").is_dir():
+        return git_root / ".git" / BACKUP_FILENAME
+    return git_root / f".{BACKUP_FILENAME}"
 
 
 def replace_first_match(

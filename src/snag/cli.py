@@ -72,6 +72,7 @@ from snag.sast import (
     SEVERITY_ORDER,
     _call_gemini_analysis,
     analyze_diff,
+    build_path_diff,
     detect_local_hints,
     get_git_diff,
     get_git_root,
@@ -102,6 +103,12 @@ def main() -> None:
         "--undo",
         action="store_true",
         help="Revert files modified by the last `snag --fix` (offline)",
+    )
+    parser.add_argument(
+        "--path",
+        type=Path,
+        default=None,
+        help="Scan a specific file or directory directly without requiring a Git repository.",
     )
     parser.add_argument(
         "--staged",
@@ -202,6 +209,7 @@ def main() -> None:
                 args.undo,
                 args.update,
                 args.set_key,
+                args.path is not None,
                 args.staged,
                 args.strict,
                 args.format != "text",
@@ -235,10 +243,15 @@ def main() -> None:
     if args.set_key:
         sys.exit(configure_api_key(lang=lang))
 
-    git_root = get_git_root(lang=lang)
-
     if args.undo:
-        undo_last_patches(git_root, use_color=use_color, lang=lang)
+        if args.path is not None:
+            resolved_target = args.path.resolve()
+            undo_root = resolved_target.parent if resolved_target.is_file() else resolved_target
+        elif (Path.cwd() / f".{BACKUP_FILENAME}").is_file():
+            undo_root = Path.cwd()
+        else:
+            undo_root = get_git_root(lang=lang)
+        undo_last_patches(undo_root, use_color=use_color, lang=lang)
         sys.exit(0)
 
     provider = "ollama" if args.ollama else "gemini"
@@ -250,9 +263,14 @@ def main() -> None:
     report_model_label = f"ollama/{active_model}" if args.ollama else active_model
     ollama_url = args.ollama_url or os.getenv("OLLAMA_HOST", "").strip() or DEFAULT_OLLAMA_URL
 
-    if not args.ollama:
+    if args.path is not None:
+        diff, git_root, scope = build_path_diff(args.path, lang=lang)
+    else:
+        git_root = get_git_root(lang=lang)
+        diff, scope = get_git_diff(git_root, staged_only=args.staged, lang=lang)
+
+    if not args.ollama and diff:
         resolve_api_key(lang=lang)
-    diff, scope = get_git_diff(git_root, staged_only=args.staged, lang=lang)
 
     if not diff:
         if args.format == "json":
@@ -275,7 +293,10 @@ def main() -> None:
             else:
                 print(empty_report)
         else:
-            print(msg("no_diff", lang))
+            if args.path is not None:
+                print(msg("no_path_files", lang, path=args.path))
+            else:
+                print(msg("no_diff", lang))
         sys.exit(0)
 
     if args.ollama:
