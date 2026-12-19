@@ -71,17 +71,17 @@ snag --format sarif -o snag.sarif --strict
 ### Example Output
 
 ```text
-🔍 [snag] AppSec taraması yapılıyor... (unstaged, 2848 karakter)
+🔍 [snag] Running AppSec scan... (unstaged, 2848 chars)
 ──────────────────────────────────────────────────────────────────────────────────
- 2 BULGU TESPİT EDİLDİ  [CRITICAL]  (1 CRITICAL · 1 HIGH)
+ 2 FINDING(S) DETECTED  [CRITICAL]  (1 CRITICAL · 1 HIGH)
 ──────────────────────────────────────────────────────────────────────────────────
 
 1. [CRITICAL] Injection (APPSEC-SQLI)
-   Konum  : backend/src/modules/auth/auth.service.js:40
-   Sorun  : Parametreli sorgu yerine template literal kullanılarak SQL Injection
-            zafiyetine yol açılmıştır.
-   Çözüm  : Parametreli sorgu ($1) kullanın.
-   Önizleme:
+   File   : backend/src/modules/auth/auth.service.js:40
+   Issue  : Template literal interpolation in the SQL query introduces a SQL
+            Injection vulnerability instead of using parameterized queries.
+   Fix    : Use a parameterized query ($1).
+   Preview:
    │ @@ -38,5 +38,5 @@
    │  async function findByEmail(email) {
    │ -  const { rows } = await db.query(`SELECT * FROM users WHERE email = '${email}'`);
@@ -90,16 +90,16 @@ snag --format sarif -o snag.sarif --strict
    │  }
 
 2. [HIGH] Hardcoded Secrets (APPSEC-SECRET)
-   Konum  : backend/src/modules/auth/auth.service.js:27
-   Sorun  : JWT imzalama işleminde koda gömülü fallback secret tanımlanmıştır.
-   Çözüm  : Fallback anahtarı kaldırıp process.env.JWT_SECRET değerini zorunlu kılın.
+   File   : backend/src/modules/auth/auth.service.js:27
+   Issue  : A hardcoded fallback secret is used when signing JWT tokens.
+   Fix    : Remove the fallback secret and require process.env.JWT_SECRET.
 
 ──────────────────────────────────────────────────────────────────────────────────
-Bu 2 patch dosyalara uygulansın mı? (e/h): e
-✔ Patch uygulandı: backend/src/modules/auth/auth.service.js
-✔ Patch uygulandı: backend/src/modules/auth/auth.service.js
+Apply 2 patch(es) to files? (y/n): y
+✔ Patch applied: backend/src/modules/auth/auth.service.js
+✔ Patch applied: backend/src/modules/auth/auth.service.js
 
-✔ 2/2 patch uygulandı. Kontrol için: `git diff` | Geri almak için: `snag --undo`
+✔ Applied 2/2 patch(es). Review: `git diff` | Rollback: `snag --undo`
 ```
 
 ## Pre-Commit Hook Setup
