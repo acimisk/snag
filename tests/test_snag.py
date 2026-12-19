@@ -305,7 +305,7 @@ def test_enrich_locations_and_json_sarif_reports(tmp_path: Path):
     assert "BULGU TESPİT EDİLDİ" in text_tr
 
 
-def test_self_update_editable_repo(tmp_path, monkeypatch):
+def test_self_update_editable_repo(tmp_path, monkeypatch, capsys):
     repo = tmp_path / "snag_repo"
     (repo / ".git").mkdir(parents=True)
     (repo / "pyproject.toml").write_text('[project]\nname = "snag"\n', encoding="utf-8")
@@ -313,19 +313,20 @@ def test_self_update_editable_repo(tmp_path, monkeypatch):
     fake_cli.parent.mkdir(parents=True)
     fake_cli.write_text("# cli", encoding="utf-8")
 
-    captured = {}
+    calls = []
 
     def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["cwd"] = kwargs.get("cwd")
+        calls.append((cmd, kwargs.get("cwd")))
+        if cmd[:2] == ["git", "rev-parse"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="abc123\n", stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="Already up to date.\n", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     rc = cli.self_update(lang="tr", module_file=fake_cli)
 
     assert rc == 0
-    assert captured["cmd"] == ["git", "pull", "--ff-only"]
-    assert captured["cwd"] == str(repo.resolve())
+    assert (["git", "pull", "--ff-only"], str(repo.resolve())) in calls
+    assert "zaten güncel" in capsys.readouterr().out
 
 
 def test_self_update_pip_install(tmp_path, monkeypatch):

@@ -139,6 +139,7 @@ MESSAGES = {
         "update_manual_hint": "   Manual fallback: python -m pip install --upgrade git+{url}",
         "update_timeout": "❌ Update timed out. Check your internet connection and try again.",
         "update_missing_tool": "❌ Required command not found: {cmd}",
+        "update_up_to_date": "✔ snag is already up to date ({version}).",
     },
     "tr": {
         "err_no_key": (
@@ -194,6 +195,7 @@ MESSAGES = {
         "update_manual_hint": "   Manuel güncelleme: python -m pip install --upgrade git+{url}",
         "update_timeout": "❌ Güncelleme zaman aşımına uğradı. İnternet bağlantınızı kontrol edip tekrar deneyin.",
         "update_missing_tool": "❌ Gerekli komut bulunamadı: {cmd}",
+        "update_up_to_date": "✔ snag zaten güncel ({version}).",
     },
 }
 
@@ -1005,6 +1007,22 @@ def detect_editable_repo(module_file: Path | None = None) -> Path | None:
     return None
 
 
+def _git_head_sha(repo_root: Path) -> str | None:
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        return res.stdout.strip() if res.returncode == 0 else None
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
 def self_update(
     lang: str = "en",
     repo_url: str | None = None,
@@ -1013,6 +1031,7 @@ def self_update(
     """Update snag via git pull (editable install) or pip upgrade from GitHub."""
     url = (repo_url or os.environ.get("SNAG_REPO_URL") or DEFAULT_REPO_URL).strip()
     editable_repo = detect_editable_repo(module_file)
+    before_sha = _git_head_sha(editable_repo) if editable_repo is not None else None
 
     if editable_repo is not None:
         print(msg("updating_git", lang, path=editable_repo))
@@ -1047,7 +1066,24 @@ def self_update(
             print(msg("update_manual_hint", lang, url=url), file=sys.stderr)
         return 1
 
-    print(msg("update_success", lang))
+    out_lower = (proc.stdout or "").lower()
+    if editable_repo is not None:
+        after_sha = _git_head_sha(editable_repo)
+        already_up_to_date = (
+            (before_sha is not None and after_sha == before_sha)
+            or "already up to date" in out_lower
+            or "already up-to-date" in out_lower
+        )
+    else:
+        already_up_to_date = (
+            "successfully installed" not in out_lower
+            and "requirement already satisfied" in out_lower
+        )
+
+    if already_up_to_date:
+        print(msg("update_up_to_date", lang, version=get_version()))
+    else:
+        print(msg("update_success", lang))
     return 0
 
 
