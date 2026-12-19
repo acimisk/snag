@@ -1,6 +1,7 @@
 import argparse
 import base64
 import difflib
+import getpass
 import json
 import os
 import re
@@ -140,6 +141,9 @@ MESSAGES = {
         "update_timeout": "❌ Update timed out. Check your internet connection and try again.",
         "update_missing_tool": "❌ Required command not found: {cmd}",
         "update_up_to_date": "✔ snag is already up to date ({version}).",
+        "set_key_prompt": "Enter your Gemini API key (input hidden): ",
+        "set_key_saved": "✔ Gemini API key saved to {path}",
+        "set_key_empty": "❌ API key cannot be empty.",
     },
     "tr": {
         "err_no_key": (
@@ -196,6 +200,9 @@ MESSAGES = {
         "update_timeout": "❌ Güncelleme zaman aşımına uğradı. İnternet bağlantınızı kontrol edip tekrar deneyin.",
         "update_missing_tool": "❌ Gerekli komut bulunamadı: {cmd}",
         "update_up_to_date": "✔ snag zaten güncel ({version}).",
+        "set_key_prompt": "Gemini API anahtarınızı girin (gizli yazılır): ",
+        "set_key_saved": "✔ Gemini API anahtarı kaydedildi: {path}",
+        "set_key_empty": "❌ API anahtarı boş olamaz.",
     },
 }
 
@@ -294,6 +301,47 @@ def save_user_config(config: dict, config_path: Path | None = None) -> None:
     path = config_path or get_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_saved_api_key(config_path: Path | None = None) -> str:
+    path = config_path or get_config_path()
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return str(data.get("api_key") or "").strip() if isinstance(data, dict) else ""
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+
+def save_api_key(api_key: str, config_path: Path | None = None) -> Path:
+    path = config_path or get_config_path()
+    data: dict = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, json.JSONDecodeError):
+            pass
+    data["api_key"] = api_key.strip()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
+
+
+def configure_api_key(lang: str = "en", config_path: Path | None = None) -> int:
+    key = getpass.getpass(msg("set_key_prompt", lang)).strip()
+    if not key:
+        print(msg("set_key_empty", lang), file=sys.stderr)
+        return 1
+    saved_path = save_api_key(key, config_path=config_path)
+    print(msg("set_key_saved", lang, path=saved_path))
+    return 0
 
 
 def resolve_language(
@@ -419,10 +467,12 @@ def resolve_api_key(lang: str = DEFAULT_LANG) -> str:
     load_env_file(Path.cwd() / ".env")
     load_env_file(Path(__file__).resolve().parents[2] / ".env")
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip() or load_saved_api_key()
     if not api_key:
         print(msg("err_no_key", lang), file=sys.stderr)
         sys.exit(1)
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        os.environ["GEMINI_API_KEY"] = api_key
     return api_key
 
 
@@ -1328,6 +1378,11 @@ def main() -> None:
         help="Update snag to the latest version from GitHub.",
     )
     parser.add_argument(
+        "--set-key",
+        action="store_true",
+        help="Save your Gemini API key into snag's local user config.",
+    )
+    parser.add_argument(
         "-V",
         "--version",
         action="version",
@@ -1365,6 +1420,7 @@ def main() -> None:
                 args.fix,
                 args.undo,
                 args.update,
+                args.set_key,
                 args.staged,
                 args.strict,
                 args.format != "text",
@@ -1394,6 +1450,9 @@ def main() -> None:
 
     if args.update:
         sys.exit(self_update(lang=lang))
+
+    if args.set_key:
+        sys.exit(configure_api_key(lang=lang))
 
     git_root = get_git_root(lang=lang)
 
