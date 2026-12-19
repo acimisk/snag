@@ -93,6 +93,25 @@ LOCAL_SAST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "APPSEC-SECRET",
+        re.compile(
+            r"(-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|\bAKIA[0-9A-Z]{16}\b|\bghp_[A-Za-z0-9]{30,}\b)",
+        ),
+    ),
+    (
+        "APPSEC-DESER",
+        re.compile(
+            r"(\bpickle\.loads?\s*\(|\bmarshal\.loads?\s*\(|\byaml\.load\s*\([^)]*\)(?!.*SafeLoader)|\bnode-serialize\b)",
+        ),
+    ),
+    (
+        "APPSEC-MISCONFIG",
+        re.compile(
+            r"(res\.redirect\s*\(\s*req\.(?:query|body|params)|origin\s*:\s*['\"]\*['\"].*credentials\s*:\s*true|credentials\s*:\s*true.*origin\s*:\s*['\"]\*['\"])",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 ANALYSIS_RESPONSE_SCHEMA = types.Schema(
@@ -609,7 +628,10 @@ def analyze_diff(
         "sensitive data (req.headers, tokens, passwords).\n"
         "6. Weak Crypto, Path Traversal & SSRF (rule_id: APPSEC-CRYPTO / APPSEC-PATH-TRAVERSAL / APPSEC-SSRF): "
         "Weak hashing or ciphers (MD5, SHA-1, ECB mode, deprecated createCipher), unsanitized user paths in "
-        "file reads/sendFile/path.resolve, or unvalidated user-controlled URLs passed to server-side HTTP clients.\n\n"
+        "file reads/sendFile/path.resolve, or unvalidated user-controlled URLs passed to server-side HTTP clients.\n"
+        "7. Deserialization & Misconfiguration (rule_id: APPSEC-DESER / APPSEC-MISCONFIG): "
+        "Unsafe deserialization (pickle.loads, yaml.load without SafeLoader), open redirects (res.redirect(req.query...)), "
+        "or wildcard CORS with credentials enabled.\n\n"
         "STRICT OUTPUT RULES:\n"
         "- Emit a SEPARATE finding object for each distinct vulnerability or critical bug.\n"
         "- Audit ALL changed files (backend, frontend, config, etc.).\n"
@@ -631,7 +653,7 @@ def analyze_diff(
         )
         hints_block = (
             "\n\nHIGH-SIGNAL STATIC PRE-SCAN HINTS "
-            "(verify each line carefully and include every real vulnerability in findings):\n"
+            "(these hints are NOT exhaustive — verify each hinted line AND audit all other lines in the diff):\n"
             f"{formatted_hints}\n"
         )
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from snag.i18n import DEFAULT_LANG, SUPPORTED_LANGUAGES, msg
 
-FALLBACK_VERSION = "0.4.1"
+FALLBACK_VERSION = "0.4.2"
 
 def get_version() -> str:
     """Return installed package version, falling back when run directly from source."""

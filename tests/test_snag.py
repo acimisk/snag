@@ -547,3 +547,18 @@ def test_detect_local_hints_catches_crypto_path_traversal_and_ssrf():
     assert "APPSEC-CRYPTO" in rule_ids
     assert "APPSEC-PATH-TRAVERSAL" in rule_ids
     assert "APPSEC-SSRF" in rule_ids
+
+
+def test_detect_local_hints_catches_private_keys_deser_and_misconfig():
+    diff = (
+        "diff --git a/app.py b/app.py\n"
+        "+++ b/app.py\n"
+        "+KEY = '-----BEGIN RSA PRIVATE KEY-----'\n"
+        "+obj = pickle.loads(user_bytes)\n"
+        "+res.redirect(req.query.next)\n"
+    )
+    hints = cli.detect_local_hints(diff)
+    rule_ids = {h["rule_id"] for h in hints}
+    assert "APPSEC-SECRET" in rule_ids
+    assert "APPSEC-DESER" in rule_ids
+    assert "APPSEC-MISCONFIG" in rule_ids
