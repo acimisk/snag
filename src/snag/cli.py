@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
 from google import genai
 from google.genai import types
@@ -20,6 +21,15 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 BACKUP_FILENAME = "snag-last-backup.json"
 DEFAULT_LANG = "en"
 DEFAULT_REPO_URL = "https://github.com/acimisk/snag.git"
+FALLBACK_VERSION = "0.2.0"
+
+
+def get_version() -> str:
+    """Return installed package version, falling back when run directly from source."""
+    try:
+        return pkg_version("snag")
+    except PackageNotFoundError:
+        return FALLBACK_VERSION
 
 SUPPORTED_LANGUAGES = {
     "en": "English",
@@ -129,6 +139,7 @@ MESSAGES = {
         "update_manual_hint": "   Manual fallback: python -m pip install --upgrade git+{url}",
         "update_timeout": "❌ Update timed out. Check your internet connection and try again.",
         "update_missing_tool": "❌ Required command not found: {cmd}",
+        "update_up_to_date": "✔ snag is already up to date ({version}).",
     },
     "tr": {
         "err_no_key": (
@@ -184,6 +195,7 @@ MESSAGES = {
         "update_manual_hint": "   Manuel güncelleme: python -m pip install --upgrade git+{url}",
         "update_timeout": "❌ Güncelleme zaman aşımına uğradı. İnternet bağlantınızı kontrol edip tekrar deneyin.",
         "update_missing_tool": "❌ Gerekli komut bulunamadı: {cmd}",
+        "update_up_to_date": "✔ snag zaten güncel ({version}).",
     },
 }
 
@@ -691,6 +703,21 @@ def format_patch_preview(
     return "\n".join(rendered), True
 
 
+def sanitize_patch(patch: dict | None) -> dict | None:
+    """Drop empty or no-op patches (including CRLF-only differences)."""
+    if not isinstance(patch, dict):
+        return None
+    original = patch.get("original")
+    replacement = patch.get("replacement")
+    if not isinstance(original, str) or not isinstance(replacement, str):
+        return None
+    if not original.strip():
+        return None
+    if original.replace("\r\n", "\n") == replacement.replace("\r\n", "\n"):
+        return None
+    return {"original": original, "replacement": replacement}
+
+
 def normalize_analysis_result(raw_result: dict) -> dict:
     """Model çıktısını doğrular, tekilleştirir, sıralar ve severity alanını tutarlı yapar."""
     findings_raw = raw_result.get("findings") or []
@@ -706,6 +733,10 @@ def normalize_analysis_result(raw_result: dict) -> dict:
         issue = str(item.get("issue", "")).strip()
         search_block = str(item.get("search", ""))
         replace_block = str(item.get("replace", ""))
+        sanitized = sanitize_patch({"original": search_block, "replacement": replace_block})
+        if sanitized is None:
+            search_block = ""
+            replace_block = ""
         if not rel_file or not issue:
             continue
 
@@ -995,6 +1026,22 @@ def detect_editable_repo(module_file: Path | None = None) -> Path | None:
     return None
 
 
+def _git_head_sha(repo_root: Path) -> str | None:
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        return res.stdout.strip() if res.returncode == 0 else None
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
 def self_update(
     lang: str = "en",
     repo_url: str | None = None,
@@ -1003,6 +1050,7 @@ def self_update(
     """Update snag via git pull (editable install) or pip upgrade from GitHub."""
     url = (repo_url or os.environ.get("SNAG_REPO_URL") or DEFAULT_REPO_URL).strip()
     editable_repo = detect_editable_repo(module_file)
+    before_sha = _git_head_sha(editable_repo) if editable_repo is not None else None
 
     if editable_repo is not None:
         print(msg("updating_git", lang, path=editable_repo))
@@ -1037,7 +1085,24 @@ def self_update(
             print(msg("update_manual_hint", lang, url=url), file=sys.stderr)
         return 1
 
-    print(msg("update_success", lang))
+    out_lower = (proc.stdout or "").lower()
+    if editable_repo is not None:
+        after_sha = _git_head_sha(editable_repo)
+        already_up_to_date = (
+            (before_sha is not None and after_sha == before_sha)
+            or "already up to date" in out_lower
+            or "already up-to-date" in out_lower
+        )
+    else:
+        already_up_to_date = (
+            "successfully installed" not in out_lower
+            and "requirement already satisfied" in out_lower
+        )
+
+    if already_up_to_date:
+        print(msg("update_up_to_date", lang, version=get_version()))
+    else:
+        print(msg("update_success", lang))
     return 0
 
 
@@ -1118,6 +1183,15 @@ def _call_gemini_analysis(
     return normalize_analysis_result(json.loads(raw_text))
 
 
+PATCH_SAFETY_RULES = """
+Strict patch rules:
+- Every patch MUST produce valid, syntactically complete code in the target language.
+- NEVER comment out or replace only the opening line of a multi-line statement or template literal (e.g., `el.innerHTML = \\`...\\``) while leaving raw HTML/code dangling.
+- NEVER silently delete functional UI controls or business logic (e.g., removing a delete button instead of refactoring an inline `onclick` handler).
+- NEVER emit a no-op patch where `original` equals `replacement`. If a safe, complete drop-in patch cannot be constructed from the visible diff context, omit `patch` (set it to null) and explain the fix in `fix` only.
+"""
+
+
 def analyze_diff(
     client: genai.Client, diff_text: str, lang: str = DEFAULT_LANG
 ) -> dict:
@@ -1160,6 +1234,7 @@ def analyze_diff(
         "- 'replace' must be the safe fixed code preserving the same indentation (empty string '' to delete).\n"
         f"- Write 'issue' and 'fix' clearly and concisely in {output_lang_name}.\n"
         "- If no issues exist, return has_issues=false, severity='NONE', findings=[]."
+        f"{PATCH_SAFETY_RULES}"
     )
 
     local_hints = detect_local_hints(diff_text)
@@ -1251,6 +1326,13 @@ def main() -> None:
         "--update",
         action="store_true",
         help="Update snag to the latest version from GitHub.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"snag {get_version()}",
+        help="Show snag version and exit.",
     )
     args = parser.parse_args()
 

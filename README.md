@@ -1,21 +1,35 @@
 # snag
 
-Zero-bloat, AppSec-focused pre-commit code reviewer and **patch-based** auto-fixer powered by Gemini.
+**Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs.**
 
-Unlike naive LLM wrappers that rewrite entire files (burning tokens and breaking formatting), `snag` inspects your `git diff` from the repository root, generates structured findings with exact line numbers, previews colorized unified diffs, and applies targeted search/replace patches with one-command rollback.
+`snag` inspects your staged or unstaged `git diff` before you commit, combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite`) to catch both classic vulnerabilities (SQLi, XSS, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
 
-## Highlights
+---
 
-- **AppSec-First Detection:** Catches SQL Injection, XSS, Command Injection, hardcoded secrets/fallbacks, auth & role bypasses, sensitive debug leaks, and stray broken code.
-- **Anti-Prompt-Injection Defense (OWASP LLM01):** Treats `git diff` strictly as untrusted input wrapped in `<untrusted_git_diff>` boundaries and actively flags manipulative instructions embedded in code or comments (`APPSEC-PROMPT-INJECTION`).
-- **Patch-Based Auto-Fix (`--fix`):** Shows a colorized unified diff preview before applying changes, edits only the offending lines, and preserves Windows (`CRLF`) and Unix (`LF`) line endings.
-- **Safe Offline Rollback (`--undo`):** Snapshots modified files to `.git/snag-last-backup.json` before patching, letting you revert `snag`'s changes without losing your own unstaged work.
-- **CI & GitHub Code Scanning Ready:** Export reports in `text`, structured `json`, or **SARIF 2.1.0** (`--format sarif -o snag.sarif`) with exact file line locations and `--strict` exit codes.
-- **Zero Bloat:** Single runtime dependency (`google-genai`). Built-in `.env` loader, ANSI color engine, `difflib` previews, and SARIF serializer.
+## Why snag?
+
+Traditional AST-based SAST tools like Semgrep and CodeQL excel at deterministic, repository-wide pattern and dataflow analysis, but they require rule maintenance and rarely catch project-specific logic mistakes (e.g., adding `'admin'` to a `PUBLIC_ROLES` array or commenting out a custom `requireRole('admin')` middleware).
+
+`snag` is built as a lightweight **pre-commit second pair of eyes**:
+
+- **Zero Bloat:** Only one runtime dependency (`google-genai`). No third-party packages for `.env` loading, ANSI colors, diff previews, i18n, or SARIF generation.
+- **Hybrid SAST + Retry:** Runs a deterministic local regex pre-scan on added lines (`+`) and passes hints alongside the diff. If local heuristics flag a suspicious pattern and the model returns clean, `snag` automatically triggers a strict second-pass verification to reduce false negatives.
+- **OWASP LLM01 Defense:** Wraps diffs inside strict `<untrusted_git_diff>` boundaries and detects indirect prompt-injection attempts (`APPSEC-PROMPT-INJECTION`) hidden inside code comments or strings.
+- **Interactive Auto-Fix & Offline `--undo`:** Shows colorized unified diff previews before modifying files. Every patch creates a base64 byte-exact snapshot inside `.git/snag-last-backup.json` (preserving CRLF/LF line endings and unrelated unstaged edits) so `snag --undo` works instantly and offline.
+- **CI/CD Ready:** Exports structured **JSON** and **SARIF 2.1.0** reports for GitHub Code Scanning.
+- **Cross-Platform & Multilingual:** Handles Windows CRLF diff noise (`--ignore-cr-at-eol`), scans from the Git repository root regardless of your current subdirectory, and supports persistent English (`en`) and Turkish (`tr`) UI.
+
+---
 
 ## Installation
 
-Requires **Python 3.10+** and `git`.
+Requires **Python 3.10+** and Git.
+
+```bash
+pip install git+[https://github.com/acimisk/snag.git](https://github.com/acimisk/snag.git)
+```
+
+For local development (editable install):
 
 ```bash
 git clone [https://github.com/acimisk/snag.git](https://github.com/acimisk/snag.git)
@@ -23,65 +37,83 @@ cd snag
 pip install -e ".[dev]"
 ```
 
-Configure your Gemini API key once via environment variable or `.env`:
+### API Key Setup
+
+Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) and set it as an environment variable or place it in a `.env` file in your project root:
 
 ```bash
-cp .env.example .env
-# Add GEMINI_API_KEY="your_api_key_here" to .env
-# or export it in your shell:
-export GEMINI_API_KEY="your_api_key_here"
+export GEMINI_API_KEY="your-api-key-here"
 ```
+
+---
 
 ## Usage
 
-Run `snag` from any directory inside a Git repository:
-
 ```bash
-# Scan unstaged changes (falls back to staged if unstaged is empty)
+# Scan unstaged changes in the current repository
 snag
 
-# Scan, preview colorized patches, and interactively apply fixes
+# Scan staged changes only (ideal for pre-commit hooks)
+snag --staged
+
+# Scan and interactively apply suggested security patches
 snag --fix
 
-# Revert the last `snag --fix` (offline, keeps your other unstaged edits)
+# Roll back the last applied patches (offline, byte-exact)
 snag --undo
 
-# Strict mode for pre-commit hooks (exits with code 1 on HIGH/CRITICAL)
+# Fail with a non-zero exit code on any finding (including LOW/MEDIUM)
 snag --staged --strict
 
-# Machine-readable JSON output (stdout stays pure JSON for piping)
-snag --format json | jq '.summary'
+# Export a SARIF 2.1.0 report for GitHub Code Scanning or VS Code SARIF Viewer
+snag --format sarif -o snag.sarif
 
-# Generate a SARIF 2.1.0 report for GitHub Code Scanning / CI
-snag --format sarif -o snag.sarif --strict
+# Export raw JSON
+snag --format json -o report.json
+
+# View or change the persistent CLI language (en / tr)
+snag --lang
+snag --lang en
+snag --lang tr
+
+# Update snag to the latest version from GitHub
+snag --update
+
+# Show installed version
+snag --version
 ```
 
 ### CLI Options
 
 | Flag | Description |
-| --- | --- |
-| `--fix` | Show colorized unified diff previews and interactively apply search/replace patches |
-| `--undo` | Restore files touched by the last `snag --fix` from `.git/snag-last-backup.json` |
-| `--staged` | Scan only staged (`git add`) changes |
-| `--strict` | Exit with status code `1` if overall severity is `HIGH` or `CRITICAL` |
-| `--format {text,json,sarif}` | Output format (default: `text`) |
-| `-o, --output PATH` | Write report to a file (e.g. `-o snag.sarif`) |
-| `--no-color` | Disable ANSI terminal colors (also respects `NO_COLOR`) |
+| :--- | :--- |
+| `--staged` | Scan staged (`git diff --cached`) changes instead of unstaged changes. |
+| `--fix` | Interactively preview and apply suggested patches to affected files. |
+| `--undo` | Restore files to their exact pre-patch state (works offline without an API key). |
+| `--strict` | Exit with code `1` on any severity level (default fails on `HIGH` / `CRITICAL`). |
+| `--format {text,json,sarif}` | Output format (default: `text`). |
+| `-o, --output PATH` | Write report output directly to a file. |
+| `--lang [en\|tr]` | List available languages, set the persistent default, or override for a single run (`SNAG_LANG` also supported). |
+| `--no-color` | Disable ANSI terminal colors. |
+| `--update` | Self-update via `git pull --ff-only` (editable install) or `pip install --upgrade` (standard install). |
+| `-V, --version` | Print the installed version and exit. |
 
-### Example Output
+---
+
+## Example Output
 
 ```text
 🔍 [snag] Running AppSec scan... (unstaged, 2848 chars)
 ──────────────────────────────────────────────────────────────────────────────────
- 2 FINDING(S) DETECTED  [CRITICAL]  (1 CRITICAL · 1 HIGH)
+ 2 FINDINGS DETECTED  [CRITICAL]  (1 CRITICAL · 1 HIGH)
 ──────────────────────────────────────────────────────────────────────────────────
 
 1. [CRITICAL] Injection (APPSEC-SQLI)
-   File   : backend/src/modules/auth/auth.service.js:40
-   Issue  : Template literal interpolation in the SQL query introduces a SQL
-            Injection vulnerability instead of using parameterized queries.
-   Fix    : Use a parameterized query ($1).
-   Preview:
+   Location : backend/src/modules/auth/auth.service.js:40
+   Issue    : SQL Injection vulnerability introduced by using a template literal
+              instead of a parameterized query.
+   Fix      : Use a parameterized query ($1).
+   Preview  :
    │ @@ -38,5 +38,5 @@
    │  async function findByEmail(email) {
    │ -  const { rows } = await db.query(`SELECT * FROM users WHERE email = '${email}'`);
@@ -90,72 +122,86 @@ snag --format sarif -o snag.sarif --strict
    │  }
 
 2. [HIGH] Hardcoded Secrets (APPSEC-SECRET)
-   File   : backend/src/modules/auth/auth.service.js:27
-   Issue  : A hardcoded fallback secret is used when signing JWT tokens.
-   Fix    : Remove the fallback secret and require process.env.JWT_SECRET.
+   Location : backend/src/modules/auth/auth.service.js:27
+   Issue    : Hardcoded fallback secret defined in JWT signing logic.
+   Fix      : Remove the fallback secret and require process.env.JWT_SECRET.
 
 ──────────────────────────────────────────────────────────────────────────────────
-Apply 2 patch(es) to files? (y/n): y
+Apply these 2 patches to files? (y/n): y
 ✔ Patch applied: backend/src/modules/auth/auth.service.js
 ✔ Patch applied: backend/src/modules/auth/auth.service.js
 
-✔ Applied 2/2 patch(es). Review: `git diff` | Rollback: `snag --undo`
+✔ 2/2 patches applied. Review with: `git diff` | Roll back with: `snag --undo`
 ```
 
-## Pre-Commit Hook Setup
+---
 
-Block commits containing `HIGH` or `CRITICAL` vulnerabilities automatically by adding `.git/hooks/pre-commit` in any target repository:
+## Git Pre-Commit Hook
+
+Block commits automatically when `HIGH` or `CRITICAL` issues are found in staged changes:
 
 ```bash
 cat << 'EOF' > .git/hooks/pre-commit
 #!/usr/bin/env bash
-set -e
-
-snag --staged --strict
+snag --staged
 EOF
-
 chmod +x .git/hooks/pre-commit
 ```
 
-> **Note:** On Windows Git Bash, `chmod +x` works directly inside `.git/hooks/`. To bypass the hook in an emergency, use `git commit --no-verify`.
+---
 
 ## GitHub Actions (SARIF Upload)
 
-Upload `snag` findings directly to the GitHub **Security -> Code scanning** tab:
+Upload `snag` findings directly to the **Security > Code Scanning** tab on pull requests:
 
 ```yaml
-- name: Run snag AppSec scan
-  env:
-    GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-  run: snag --format sarif -o snag.sarif --strict
+name: snag AppSec Scan
 
-- name: Upload SARIF report
-  if: always()
-  uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: snag.sarif
+on: [pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  snag-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install snag
+        run: pip install git+[https://github.com/acimisk/snag.git](https://github.com/acimisk/snag.git)
+
+      - name: Run snag (SARIF)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: snag --format sarif -o snag.sarif || true
+
+      - name: Upload SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: snag.sarif
 ```
 
-## Architecture
+---
 
-```text
-snag/
-├── pyproject.toml        # Package metadata & `snag` CLI entry point
-├── .env.example          # GEMINI_API_KEY template
-├── src/
-│   └── snag/
-│       ├── __init__.py   # Package version
-│       └── cli.py        # Diff loader, Gemini schema analysis, preview/patch/undo, JSON/SARIF
-└── tests/
-    └── test_snag.py      # pytest unit test suite
-```
-
-## Development & Tests
+## Running Tests
 
 ```bash
-pytest
+pytest -v
 ```
 
-## License
+---
 
-MIT
+## Limitations & Design Trade-offs
+
+- **Diff-scoped context:** `snag` analyzes `git diff` hunks (`-U5`) rather than building a whole-repository AST or cross-file taint graph. It complements — rather than replaces — deterministic SAST engines like Semgrep or CodeQL.
+- **External API:** Diffs are sent to the Gemini API (`gemini-3.5-flash-lite`). Do not use on proprietary codebases where sending source diffs to an external LLM API violates data-handling policies.
+- **Best-effort determinism:** Uses `temperature=0.0`, `seed=42`, structured JSON schemas, and local regex pre-scanning with retry to maximize consistency, though LLM outputs can still vary slightly across runs.
