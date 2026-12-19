@@ -2,7 +2,9 @@
 
 **Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs.**
 
-![Demo animation](assets/demo.gif)
+<p align="center">
+  <img src="assets/demo.gif" alt="snag demo" width="700" />
+</p>
 
 `snag` inspects your staged or unstaged `git diff` before you commit, combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite`) to catch both classic vulnerabilities (SQLi, XSS, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
 
