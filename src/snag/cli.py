@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
 from google import genai
 from google.genai import types
@@ -20,6 +21,15 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 BACKUP_FILENAME = "snag-last-backup.json"
 DEFAULT_LANG = "en"
 DEFAULT_REPO_URL = "https://github.com/acimisk/snag.git"
+FALLBACK_VERSION = "0.2.0"
+
+
+def get_version() -> str:
+    """Return installed package version, falling back when run directly from source."""
+    try:
+        return pkg_version("snag")
+    except PackageNotFoundError:
+        return FALLBACK_VERSION
 
 SUPPORTED_LANGUAGES = {
     "en": "English",
@@ -1251,6 +1261,13 @@ def main() -> None:
         "--update",
         action="store_true",
         help="Update snag to the latest version from GitHub.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"snag {get_version()}",
+        help="Show snag version and exit.",
     )
     args = parser.parse_args()
 

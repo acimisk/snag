@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+import pytest
 import snag.cli as cli
 from snag.cli import (
     ANSI_GREEN,
@@ -364,3 +365,14 @@ def test_self_update_handles_failure(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert cli.self_update(lang="en", module_file=site_cli) == 1
+
+
+def test_version_flag(capsys, monkeypatch):
+    monkeypatch.setattr(cli, "get_version", lambda: "0.2.0")
+    monkeypatch.setattr(sys, "argv", ["snag", "--version"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == "snag 0.2.0"
