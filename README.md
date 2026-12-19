@@ -1,12 +1,15 @@
 # snag
 
 [![CI](https://github.com/acimisk/snag/actions/workflows/ci.yml/badge.svg)](https://github.com/acimisk/snag/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/snag-appsec.svg)](https://pypi.org/project/snag-appsec/)
+[![Python versions](https://img.shields.io/pypi/pyversions/snag-appsec.svg)](https://pypi.org/project/snag-appsec/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs and local files.**
 
 <img src="assets/demo.gif" alt="snag demo" width="700" />
 
-`snag` inspects your staged/unstaged `git diff` — or any local file/directory via `--path` — combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite` or 100% offline local **Ollama**) to catch both classic vulnerabilities (SQLi, XSS, CMDi, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
+`snag` inspects your staged/unstaged `git diff` — or any local file/directory via `--path` — combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite` or 100% offline local **Ollama**) to catch both classic vulnerabilities (SQLi, XSS, CMDi, Path Traversal, SSRF, Weak Crypto, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
 
 ---
 
@@ -19,17 +22,23 @@ Traditional AST-based SAST tools like Semgrep and CodeQL excel at deterministic,
 - **Zero Bloat:** Only one runtime dependency (`google-genai`). No third-party packages for `.env` loading, ANSI colors, diff previews, i18n, SARIF generation, or local Ollama HTTP calls (`urllib.request`).
 - **100% Offline Mode (`--ollama`):** Run completely locally against Ollama (`qwen2.5-coder:7b` or any model via `--model`) so sensitive source code never leaves your machine.
 - **Git-Optional Scanning (`--path`):** Scan any single file or directory directly without needing a `.git` repository (automatically skips `node_modules`, `.venv`, lockfiles, minified bundles, and binary assets).
-- **Hybrid SAST + Retry:** Runs a deterministic local regex pre-scan on added lines (`+`) and passes hints alongside the diff. If local heuristics flag a suspicious pattern and the model returns clean, `snag` automatically triggers a strict second-pass verification to reduce false negatives.
+- **Hybrid SAST + Retry:** Runs a deterministic local regex pre-scan on added lines (`+`) covering OWASP Top 10 core patterns (SQLi, XSS, CMDi, Secrets/Private Keys, Weak Crypto, Path Traversal, SSRF, Deserialization, Misconfig) and automatically triggers a strict second-pass verification if local hints flag a pattern that the initial pass missed.
 - **OWASP LLM01 Defense:** Wraps diffs inside strict `<untrusted_git_diff>` boundaries and detects indirect prompt-injection attempts (`APPSEC-PROMPT-INJECTION`) hidden inside code comments or strings.
 - **Interactive Auto-Fix & Offline `--undo`:** Shows colorized unified diff previews before modifying files. Every patch creates a base64 byte-exact snapshot inside `.git/snag-last-backup.json` (or `.snag-last-backup.json` in non-Git folders), preserving CRLF/LF line endings and unrelated edits.
 - **CI/CD Ready:** Exports structured **JSON** and **SARIF 2.1.0** reports for GitHub Code Scanning.
-- **Cross-Platform & Multilingual:** Handles Windows CRLF diff noise (`--ignore-cr-at-eol`), safe Windows self-updating (`--update`), and persistent English (`en`) / Turkish (`tr`) UI.
+- **Cross-Platform & Multilingual:** Handles Windows CRLF diff noise (`--ignore-cr-at-eol`), Windows-safe self-updating (`--update`), and persistent English (`en`) / Turkish (`tr`) UI.
 
 ---
 
 ## Installation
 
 Requires **Python 3.10+**.
+
+```bash
+pip install snag-appsec
+```
+
+Or install the latest development build directly from GitHub:
 
 ```bash
 pip install git+https://github.com/acimisk/snag.git
@@ -92,7 +101,7 @@ snag --lang
 snag --lang en
 snag --lang tr
 
-# Update snag to the latest version from GitHub
+# Update snag to the latest version
 snag --update
 
 # Show installed version
@@ -161,7 +170,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install snag
-        run: pip install git+https://github.com/acimisk/snag.git
+        run: pip install snag-appsec
 
       - name: Run snag (SARIF)
         env:
