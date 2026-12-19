@@ -22,7 +22,7 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 BACKUP_FILENAME = "snag-last-backup.json"
 DEFAULT_LANG = "en"
 DEFAULT_REPO_URL = "https://github.com/acimisk/snag.git"
-FALLBACK_VERSION = "0.3.0"
+FALLBACK_VERSION = "0.3.1"
 
 
 def get_version() -> str:
