@@ -13,11 +13,11 @@ from pathlib import Path
 from google import genai
 from google.genai import types
 
-from bugfind import __version__
+from snag import __version__
 
 MODEL_NAME = "gemini-3.5-flash-lite"
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
-BACKUP_FILENAME = "bugfind-last-backup.json"
+BACKUP_FILENAME = "snag-last-backup.json"
 
 SEVERITY_ORDER = {
     "NONE": 0,
@@ -180,7 +180,7 @@ def get_git_root() -> Path:
 
 
 def get_backup_path(git_root: Path) -> Path:
-    """Yedek dosyasının yolunu döndürür (.git/bugfind-last-backup.json)."""
+    """Yedek dosyasının yolunu döndürür (.git/snag-last-backup.json)."""
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--git-dir"],
@@ -406,7 +406,7 @@ def format_patch_preview(
 def normalize_analysis_result(raw_result: dict) -> dict:
     """
     Model çıktısını doğrular, tekrar eden bulguları temizler,
-    önem derecesine göre sıralar ve genel severity alanını tutarlı hale getirir.
+    önem derecesine göre sıralar ve genel severity alanını bulgularla birebir tutarlı yapar.
     """
     findings_raw = raw_result.get("findings") or []
     cleaned_findings: list[dict] = []
@@ -482,7 +482,7 @@ def build_json_report(result: dict, scope: str, diff_chars: int) -> str:
     """Makine tarafından okunabilir yapılandırılmış JSON raporu üretir."""
     findings = result.get("findings", [])
     payload = {
-        "tool": "bugfind",
+        "tool": "snag",
         "version": __version__,
         "model": MODEL_NAME,
         "scope": scope,
@@ -516,7 +516,7 @@ def build_sarif_report(result: dict) -> str:
                 or "AppSecFinding",
                 "shortDescription": {"text": category},
                 "defaultConfiguration": {"level": SARIF_LEVEL_MAP.get(sev, "warning")},
-                "properties": {"tags": ["security", "appsec", "bugfind"]},
+                "properties": {"tags": ["security", "appsec", "snag"]},
             }
 
         physical_location: dict = {
@@ -552,9 +552,9 @@ def build_sarif_report(result: dict) -> str:
             {
                 "tool": {
                     "driver": {
-                        "name": "bugfind",
+                        "name": "snag",
                         "version": __version__,
-                        "informationUri": "https://github.com/acimisk/bug-finder",
+                        "informationUri": "https://github.com/acimisk/snag",
                         "rules": list(rules_map.values()),
                     }
                 },
@@ -661,12 +661,12 @@ def undo_last_patches(
     backup_path: Path | None = None,
     use_color: bool = True,
 ) -> int:
-    """Son `bugfind --fix` ile değiştirilen dosyaları patch öncesi haline döndürür."""
+    """Son `snag --fix` ile değiştirilen dosyaları patch öncesi haline döndürür."""
     target_backup = backup_path or get_backup_path(git_root)
     if not target_backup.is_file():
         print(
             _colorize(
-                "ℹ Geri alınacak bir bugfind patch yedeği bulunamadı.",
+                "ℹ Geri alınacak bir snag patch yedeği bulunamadı.",
                 ANSI_YELLOW,
                 use_color,
             )
@@ -707,8 +707,8 @@ def apply_patches(
 ) -> int:
     """
     Sadece hedeflenen satırları değiştirerek patch uygular.
-    Değiştirilen dosyaların patch öncesi ham halini `.git/bugfind-last-backup.json`
-    içine yedekler (`bugfind --undo` için).
+    Değiştirilen dosyaların patch öncesi ham halini `.git/snag-last-backup.json`
+    içine yedekler (`snag --undo` için).
     """
     applied_count = 0
     originals: dict[str, bytes] = {}
@@ -745,7 +745,6 @@ def apply_patches(
             )
             continue
 
-        # Aynı dosyaya birden fazla patch uygulanıyorsa yalnızca ilk (patch öncesi) halini sakla
         if rel_file not in originals:
             originals[rel_file] = raw_bytes
 
@@ -825,7 +824,7 @@ def analyze_diff(client: genai.Client, diff_text: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="bugfind",
+        prog="snag",
         description="AppSec-focused pre-commit reviewer & patch-based auto-fixer powered by Gemini.",
     )
     parser.add_argument(
@@ -836,7 +835,7 @@ def main() -> None:
     parser.add_argument(
         "--undo",
         action="store_true",
-        help="Son `bugfind --fix` ile uygulanan patch'leri geri al (kendi unstaged kodunu korur)",
+        help="Son `snag --fix` ile uygulanan patch'leri geri al (kendi unstaged kodunu korur)",
     )
     parser.add_argument(
         "--staged",
@@ -859,7 +858,7 @@ def main() -> None:
         "--output",
         type=Path,
         default=None,
-        help="Raporu belirtilen dosyaya yaz (ör. -o report.sarif veya -o report.json)",
+        help="Raporu belirtilen dosyaya yaz (ör. -o snag.sarif veya -o snag.json)",
     )
     parser.add_argument(
         "--no-color",
@@ -874,7 +873,6 @@ def main() -> None:
 
     git_root = get_git_root()
 
-    # --undo tamamen yerel çalışır, API anahtarı gerektirmez
     if args.undo:
         undo_last_patches(git_root, use_color=use_color)
         sys.exit(0)
@@ -904,7 +902,7 @@ def main() -> None:
         sys.exit(0)
 
     print(
-        f"🔍 [bugfind] AppSec taraması yapılıyor... ({scope}, {len(diff)} karakter)",
+        f"🔍 [snag] AppSec taraması yapılıyor... ({scope}, {len(diff)} karakter)",
         file=log_stream,
     )
 
@@ -985,7 +983,7 @@ def main() -> None:
                 print(
                     _colorize(
                         f"\n✔ {applied}/{len(findings)} patch uygulandı. "
-                        "Kontrol için: `git diff` | Geri almak için: `bugfind --undo`",
+                        "Kontrol için: `git diff` | Geri almak için: `snag --undo`",
                         ANSI_BOLD + ANSI_GREEN,
                         use_color,
                     )
