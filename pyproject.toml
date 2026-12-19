@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bugfind"
+version = "0.1.0"
+description = "Zero-bloat, pre-commit AppSec code reviewer and patch-based auto-fixer powered by Gemini."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "google-genai>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+bugfind = "bugfind.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
