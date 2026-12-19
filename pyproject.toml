@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "snag"
-version = "0.4.2"
+name = "snag-appsec"
+version = "0.4.3"
 description = "Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs and local files."
 readme = "README.md"
 license = { text = "MIT" }

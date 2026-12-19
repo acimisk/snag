@@ -9,14 +9,17 @@ from pathlib import Path
 
 from snag.i18n import DEFAULT_LANG, SUPPORTED_LANGUAGES, msg
 
-FALLBACK_VERSION = "0.4.2"
+FALLBACK_VERSION = "0.4.3"
+
 
 def get_version() -> str:
     """Return installed package version, falling back when run directly from source."""
-    try:
-        return pkg_version("snag")
-    except PackageNotFoundError:
-        return FALLBACK_VERSION
+    for dist_name in ("snag-appsec", "snag"):
+        try:
+            return pkg_version(dist_name)
+        except PackageNotFoundError:
+            continue
+    return FALLBACK_VERSION
 
 def get_config_path() -> Path:
     """Kullanıcı yapılandırma dosyası yolu (~/.config/snag/config.json)."""
