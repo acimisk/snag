@@ -388,3 +388,18 @@ def test_sanitize_patch_drops_noop_and_empty():
         "original": "const x = 1;",
         "replacement": "const x = 2;",
     }
+
+
+def test_windows_exe_rename_and_restore(tmp_path):
+    exe = tmp_path / "snag.exe"
+    exe.write_bytes(b"v1")
+
+    backup = cli._prepare_windows_exe(exe)
+    assert backup == tmp_path / "snag.exe.old"
+    assert not exe.exists()
+
+    # If pip didn't write a new exe (already up to date or failed), it gets restored
+    cli._restore_windows_exe_if_missing(exe, backup)
+    assert exe.exists()
+    assert exe.read_bytes() == b"v1"
+    assert not backup.exists()

@@ -1092,6 +1092,59 @@ def _git_head_sha(repo_root: Path) -> str | None:
         return None
 
 
+def _find_windows_snag_exe() -> Path | None:
+    """Locate the currently running snag.exe on Windows."""
+    if sys.platform != "win32":
+        return None
+    candidates: list[Path] = []
+    if sys.argv and sys.argv[0]:
+        arg0 = Path(sys.argv[0])
+        candidates.append(arg0)
+        if arg0.suffix.lower() != ".exe":
+            candidates.append(arg0.with_suffix(".exe"))
+    which_path = shutil.which("snag")
+    if which_path:
+        candidates.append(Path(which_path))
+    candidates.append(Path(sys.executable).parent / "Scripts" / "snag.exe")
+
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+            if resolved.is_file() and resolved.name.lower() == "snag.exe":
+                return resolved
+        except OSError:
+            continue
+    return None
+
+
+def _prepare_windows_exe(exe_path: Path | None) -> Path | None:
+    """Rename running snag.exe -> snag.exe.old so pip can write a new exe without WinError 32."""
+    if exe_path is None or not exe_path.is_file():
+        return None
+    backup = exe_path.with_name(exe_path.name + ".old")
+    try:
+        if backup.exists():
+            backup.unlink()
+    except OSError:
+        pass
+    try:
+        exe_path.rename(backup)
+        return backup
+    except OSError:
+        return None
+
+
+def _restore_windows_exe_if_missing(exe_path: Path | None, backup: Path | None) -> None:
+    """Restore snag.exe from snag.exe.old if pip did not write a replacement."""
+    if exe_path is None or backup is None:
+        return
+    if not exe_path.exists() and backup.exists():
+        try:
+            backup.rename(exe_path)
+        except OSError:
+            pass
+
+
 def self_update(
     lang: str = "en",
     repo_url: str | None = None,
@@ -1111,6 +1164,9 @@ def self_update(
         cmd = [sys.executable, "-m", "pip", "install", "--upgrade", f"git+{url}"]
         cwd = None
 
+    win_exe = _find_windows_snag_exe() if editable_repo is None else None
+    win_backup = _prepare_windows_exe(win_exe) if win_exe is not None else None
+
     try:
         proc = subprocess.run(
             cmd,
@@ -1127,6 +1183,8 @@ def self_update(
     except subprocess.TimeoutExpired:
         print(msg("update_timeout", lang), file=sys.stderr)
         return 1
+    finally:
+        _restore_windows_exe_if_missing(win_exe, win_backup)
 
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
