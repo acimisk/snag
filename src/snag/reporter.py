@@ -69,13 +69,15 @@ def build_severity_summary(findings: list[dict]) -> dict[str, int]:
     return counts
 
 
-def build_json_report(result: dict, scope: str, diff_chars: int) -> str:
+def build_json_report(
+    result: dict, scope: str, diff_chars: int, model_name: str = MODEL_NAME
+) -> str:
     """Makine tarafından okunabilir yapılandırılmış JSON raporu üretir."""
     findings = result.get("findings", [])
     payload = {
         "tool": "snag",
         "version": __version__,
-        "model": MODEL_NAME,
+        "model": model_name,
         "scope": scope,
         "scanned_chars": diff_chars,
         "has_issues": result.get("has_issues", False),

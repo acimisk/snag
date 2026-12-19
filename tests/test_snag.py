@@ -403,3 +403,82 @@ def test_windows_exe_rename_and_restore(tmp_path):
     assert exe.exists()
     assert exe.read_bytes() == b"v1"
     assert not backup.exists()
+
+
+def test_analyze_diff_ollama_parses_fenced_json_and_retries(monkeypatch):
+    import urllib.request
+
+    diff = (
+        "diff --git a/auth.js b/auth.js\n"
+        "+++ b/auth.js\n"
+        "+const JWT_SECRET = process.env.JWT_SECRET || 'hardcoded-secret';\n"
+    )
+    second_payload = {
+        "has_issues": True,
+        "severity": "HIGH",
+        "findings": [
+            {
+                "rule_id": "APPSEC-SECRET",
+                "file": "auth.js",
+                "severity": "HIGH",
+                "category": "Hardcoded Secrets",
+                "issue": "Fallback secret",
+                "fix": "Require env var",
+                "search": "const JWT_SECRET = process.env.JWT_SECRET || 'hardcoded-secret';",
+                "replace": "const JWT_SECRET = process.env.JWT_SECRET;",
+            }
+        ],
+    }
+    responses = [
+        {"message": {"content": json.dumps({"has_issues": False, "severity": "NONE", "findings": []})}},
+        {"message": {"content": f"```json\n{json.dumps(second_payload)}\n```"}},
+    ]
+    calls = []
+
+    class _FakeResp:
+        def __init__(self, payload):
+            self._data = json.dumps(payload).encode("utf-8")
+        def read(self):
+            return self._data
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=180):
+        calls.append(req.full_url)
+        return _FakeResp(responses.pop(0))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    result = cli.analyze_diff(
+        None,
+        diff,
+        lang="en",
+        provider="ollama",
+        model_name="qwen2.5-coder:7b",
+        ollama_url="http://localhost:11434",
+    )
+
+    assert len(calls) == 2
+    assert calls[0] == "http://localhost:11434/api/chat"
+    assert result["has_issues"] is True
+    assert result["findings"][0]["rule_id"] == "APPSEC-SECRET"
+
+
+def test_analyze_diff_ollama_connection_error(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    def fake_urlopen(req, timeout=180):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(RuntimeError) as exc:
+        cli.analyze_diff(
+            None,
+            "+++ b/app.py\n+print('hi')\n",
+            lang="tr",
+            provider="ollama",
+            ollama_url="http://localhost:11434",
+        )
+    assert "ollama serve" in str(exc.value)

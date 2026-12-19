@@ -2,8 +2,11 @@
 
 import json
 import re
+import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from google import genai
@@ -12,6 +15,8 @@ from google.genai import types
 from snag.i18n import DEFAULT_LANG, msg
 
 MODEL_NAME = "gemini-3.5-flash-lite"
+DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b"
+DEFAULT_OLLAMA_URL = "http://localhost:11434"
 
 SEVERITY_ORDER = {
     "NONE": 0,
@@ -305,12 +310,23 @@ def normalize_analysis_result(raw_result: dict) -> dict:
     }
 
 
+def _strip_code_fences(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
 def _call_gemini_analysis(
-    client: genai.Client, system_prompt: str, contents: str
+    client: genai.Client,
+    system_prompt: str,
+    contents: str,
+    model_name: str = MODEL_NAME,
 ) -> dict:
     """Gemini API çağrısını yapıp JSON sonucunu normalize eder."""
     response = client.models.generate_content(
-        model=MODEL_NAME,
+        model=model_name,
         contents=contents,
         config=types.GenerateContentConfig(
             system_instruction=system_prompt,
@@ -320,10 +336,71 @@ def _call_gemini_analysis(
             response_schema=ANALYSIS_RESPONSE_SCHEMA,
         ),
     )
-    raw_text = response.text.strip()
-    if raw_text.startswith("```"):
-        raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
-        raw_text = re.sub(r"\s*```$", "", raw_text)
+    raw_text = _strip_code_fences(response.text)
+    return normalize_analysis_result(json.loads(raw_text))
+
+
+OLLAMA_JSON_SCHEMA_HINT = """
+Respond ONLY with a valid JSON object matching this exact structure:
+{
+  "has_issues": true,
+  "severity": "NONE|LOW|MEDIUM|HIGH|CRITICAL",
+  "findings": [
+    {
+      "rule_id": "APPSEC-SQLI",
+      "file": "relative/path/to/file.js",
+      "severity": "LOW|MEDIUM|HIGH|CRITICAL",
+      "category": "SQL Injection",
+      "issue": "Concise issue description",
+      "fix": "Concise remediation guidance",
+      "search": "exact verbatim offending line(s)",
+      "replace": "safe replacement code"
+    }
+  ]
+}
+"""
+
+
+def _call_ollama_analysis(
+    system_prompt: str,
+    contents: str,
+    model_name: str = DEFAULT_OLLAMA_MODEL,
+    base_url: str = DEFAULT_OLLAMA_URL,
+    lang: str = DEFAULT_LANG,
+    timeout: int = 180,
+) -> dict:
+    """Yerel Ollama sunucusuna stdlib urllib.request ile çağrı yapar (sıfır ekstra bağımlılık)."""
+    endpoint = f"{base_url.rstrip('/')}/api/chat"
+    payload = {
+        "model": model_name,
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": 0.0, "seed": 42},
+        "messages": [
+            {"role": "system", "content": f"{system_prompt}\n{OLLAMA_JSON_SCHEMA_HINT}"},
+            {"role": "user", "content": contents},
+        ],
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise RuntimeError(msg("err_ollama_model", lang, model=model_name)) from exc
+        err_body = exc.read().decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Ollama HTTP {exc.code}: {err_body or exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(msg("err_ollama_connect", lang, url=base_url)) from exc
+
+    raw_text = _strip_code_fences(str(body.get("message", {}).get("content", "")))
+    if not raw_text:
+        raise RuntimeError("Ollama returned an empty response.")
     return normalize_analysis_result(json.loads(raw_text))
 
 
@@ -337,7 +414,13 @@ Strict patch rules:
 
 
 def analyze_diff(
-    client: genai.Client, diff_text: str, lang: str = DEFAULT_LANG
+    client: genai.Client | None,
+    diff_text: str,
+    lang: str = DEFAULT_LANG,
+    *,
+    provider: str = "gemini",
+    model_name: str | None = None,
+    ollama_url: str | None = None,
 ) -> dict:
     """
     Hybrid SAST + LLM AppSec incelemesi yapar.
@@ -400,7 +483,31 @@ def analyze_diff(
         f"<untrusted_git_diff>\n{diff_text}\n</untrusted_git_diff>"
     )
 
-    result = _call_gemini_analysis(client, system_prompt, base_contents)
+    def _run_model(contents_text: str) -> dict:
+        if provider == "ollama":
+            active_model = (
+                model_name
+                or os.getenv("SNAG_MODEL", "").strip()
+                or DEFAULT_OLLAMA_MODEL
+            )
+            active_url = (
+                ollama_url
+                or os.getenv("OLLAMA_HOST", "").strip()
+                or DEFAULT_OLLAMA_URL
+            )
+            return _call_ollama_analysis(
+                system_prompt,
+                contents_text,
+                model_name=active_model,
+                base_url=active_url,
+                lang=lang,
+            )
+        active_model = model_name or os.getenv("SNAG_MODEL", "").strip() or MODEL_NAME
+        return _call_gemini_analysis(
+            client, system_prompt, contents_text, model_name=active_model
+        )
+
+    result = _run_model(base_contents)
 
     # False-negative koruması: Yerel SAST bariz açık yakaladıysa ama model boş döndüyse 1 kez daha doğrula
     if local_hints and not result.get("has_issues"):
@@ -411,6 +518,6 @@ def analyze_diff(
             f"{hints_block}\n"
             f"<untrusted_git_diff>\n{diff_text}\n</untrusted_git_diff>"
         )
-        result = _call_gemini_analysis(client, system_prompt, retry_contents)
+        result = _run_model(retry_contents)
 
     return result

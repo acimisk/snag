@@ -1,6 +1,7 @@
 """CLI entrypoint for snag."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -63,7 +64,10 @@ from snag.reporter import (
 from snag.sast import (
     ANALYSIS_RESPONSE_SCHEMA,
     LOCAL_SAST_PATTERNS,
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OLLAMA_URL,
     MODEL_NAME,
+    _call_ollama_analysis,
     PATCH_SAFETY_RULES,
     SEVERITY_ORDER,
     _call_gemini_analysis,
@@ -138,6 +142,21 @@ def main() -> None:
         "--update",
         action="store_true",
         help="Update snag to the latest version from GitHub.",
+    )
+    parser.add_argument(
+        "--ollama",
+        action="store_true",
+        help="Run 100%% offline using a local Ollama server instead of Gemini API.",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Override LLM model name (default: gemini-3.5-flash-lite or qwen2.5-coder:7b with --ollama).",
+    )
+    parser.add_argument(
+        "--ollama-url",
+        default=None,
+        help="Base URL for local Ollama server (default: http://localhost:11434 or OLLAMA_HOST).",
     )
     parser.add_argument(
         "--set-key",
@@ -222,13 +241,26 @@ def main() -> None:
         undo_last_patches(git_root, use_color=use_color, lang=lang)
         sys.exit(0)
 
-    resolve_api_key(lang=lang)
+    provider = "ollama" if args.ollama else "gemini"
+    active_model = (
+        args.model
+        or os.getenv("SNAG_MODEL", "").strip()
+        or (DEFAULT_OLLAMA_MODEL if args.ollama else MODEL_NAME)
+    )
+    report_model_label = f"ollama/{active_model}" if args.ollama else active_model
+    ollama_url = args.ollama_url or os.getenv("OLLAMA_HOST", "").strip() or DEFAULT_OLLAMA_URL
+
+    if not args.ollama:
+        resolve_api_key(lang=lang)
     diff, scope = get_git_diff(git_root, staged_only=args.staged, lang=lang)
 
     if not diff:
         if args.format == "json":
             empty_report = build_json_report(
-                {"has_issues": False, "severity": "NONE", "findings": []}, scope, 0
+                {"has_issues": False, "severity": "NONE", "findings": []},
+                scope,
+                0,
+                model_name=report_model_label,
             )
             if args.output:
                 args.output.write_text(empty_report + "\n", encoding="utf-8")
@@ -246,14 +278,28 @@ def main() -> None:
             print(msg("no_diff", lang))
         sys.exit(0)
 
-    print(
-        msg("scanning", lang, scope=scope, chars=len(diff)),
-        file=log_stream,
-    )
+    if args.ollama:
+        print(
+            msg("scanning_ollama", lang, model=active_model, scope=scope, chars=len(diff)),
+            file=log_stream,
+        )
+        client = None
+    else:
+        print(
+            msg("scanning", lang, scope=scope, chars=len(diff)),
+            file=log_stream,
+        )
+        client = genai.Client()
 
-    client = genai.Client()
     try:
-        result = analyze_diff(client, diff, lang=lang)
+        result = analyze_diff(
+            client,
+            diff,
+            lang=lang,
+            provider=provider,
+            model_name=active_model,
+            ollama_url=ollama_url,
+        )
     except Exception as e:
         print(msg("err_analysis", lang, err=e), file=sys.stderr)
         sys.exit(1)
@@ -265,7 +311,7 @@ def main() -> None:
     severity = result.get("severity", "NONE")
 
     if args.format == "json":
-        report_text = build_json_report(result, scope, len(diff))
+        report_text = build_json_report(result, scope, len(diff), model_name=report_model_label)
         if args.output:
             args.output.write_text(report_text + "\n", encoding="utf-8")
             print(
