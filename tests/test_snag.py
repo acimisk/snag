@@ -341,6 +341,7 @@ def test_self_update_pip_install(tmp_path, monkeypatch):
         captured["cwd"] = kwargs.get("cwd")
         return subprocess.CompletedProcess(cmd, 0, stdout="Successfully installed snag\n", stderr="")
 
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(subprocess, "run", fake_run)
     rc = cli.self_update(lang="en", module_file=site_cli)
 
@@ -364,6 +365,7 @@ def test_self_update_handles_failure(tmp_path, monkeypatch):
     def fake_run(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="network error")
 
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert cli.self_update(lang="en", module_file=site_cli) == 1
 
@@ -390,19 +392,25 @@ def test_sanitize_patch_drops_noop_and_empty():
     }
 
 
-def test_windows_exe_rename_and_restore(tmp_path):
-    exe = tmp_path / "snag.exe"
-    exe.write_bytes(b"v1")
+def test_self_update_windows_spawns_detached_pip(tmp_path, monkeypatch):
+    site_cli = tmp_path / "site-packages" / "snag" / "cli.py"
+    site_cli.parent.mkdir(parents=True)
+    site_cli.write_text("# cli", encoding="utf-8")
 
-    backup = cli._prepare_windows_exe(exe)
-    assert backup == tmp_path / "snag.exe.old"
-    assert not exe.exists()
+    spawned = {}
 
-    # If pip didn't write a new exe (already up to date or failed), it gets restored
-    cli._restore_windows_exe_if_missing(exe, backup)
-    assert exe.exists()
-    assert exe.read_bytes() == b"v1"
-    assert not backup.exists()
+    def fake_popen(cmd, **kwargs):
+        spawned["cmd"] = cmd
+        return None
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    rc = cli.self_update(lang="tr", module_file=site_cli)
+
+    assert rc == 0
+    assert spawned["cmd"][0] == sys.executable
+    assert "pip" in spawned["cmd"][2]
+    assert cli.DEFAULT_REPO_URL in spawned["cmd"][2]
 
 
 def test_analyze_diff_ollama_parses_fenced_json_and_retries(monkeypatch):
@@ -524,3 +532,18 @@ def test_build_path_diff_directory_skips_ignored_and_binary(tmp_path):
 def test_get_backup_path_non_git_directory(tmp_path):
     backup_path = cli.get_backup_path(tmp_path)
     assert backup_path == tmp_path / f".{cli.BACKUP_FILENAME}"
+
+
+def test_detect_local_hints_catches_crypto_path_traversal_and_ssrf():
+    diff = (
+        "diff --git a/sec.js b/sec.js\n"
+        "+++ b/sec.js\n"
+        "+const h = crypto.createHash('md5').update(pw).digest('hex');\n"
+        "+res.sendFile(path.resolve('ftp/', req.params.file));\n"
+        "+const resp = await fetch(req.body.imageUrl);\n"
+    )
+    hints = cli.detect_local_hints(diff)
+    rule_ids = {h["rule_id"] for h in hints}
+    assert "APPSEC-CRYPTO" in rule_ids
+    assert "APPSEC-PATH-TRAVERSAL" in rule_ids
+    assert "APPSEC-SSRF" in rule_ids

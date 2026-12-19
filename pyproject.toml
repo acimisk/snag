@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "snag"
-version = "0.4.0"
+version = "0.4.1"
 description = "Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs and local files."
 readme = "README.md"
 license = { text = "MIT" }

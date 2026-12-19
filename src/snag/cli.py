@@ -81,10 +81,8 @@ from snag.sast import (
 )
 from snag.updater import (
     DEFAULT_REPO_URL,
-    _find_windows_snag_exe,
     _git_head_sha,
-    _prepare_windows_exe,
-    _restore_windows_exe_if_missing,
+    _spawn_windows_pip_upgrade,
     detect_editable_repo,
     self_update,
 )
