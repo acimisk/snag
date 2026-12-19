@@ -1,10 +1,12 @@
 # snag
 
-**Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs.**
+[![CI](https://github.com/acimisk/snag/actions/workflows/ci.yml/badge.svg)](https://github.com/acimisk/snag/actions/workflows/ci.yml)
 
-[assets/demo.gif]
+**Zero-bloat, AI-assisted AppSec pre-commit scanner and auto-patcher for Git diffs and local files.**
 
-`snag` inspects your staged or unstaged `git diff` before you commit, combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite`) to catch both classic vulnerabilities (SQLi, XSS, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
+<img src="assets/demo.gif" alt="snag demo" width="700" />
+
+`snag` inspects your staged/unstaged `git diff` — or any local file/directory via `--path` — combining deterministic local SAST heuristics with semantic LLM review (`gemini-3.5-flash-lite` or 100% offline local **Ollama**) to catch both classic vulnerabilities (SQLi, XSS, CMDi, hardcoded secrets) and project-specific business logic flaws (missing auth middleware, unintended role escalation) — with colorized diff previews, interactive `--fix` patching, and byte-exact `--undo` rollback.
 
 ---
 
@@ -14,18 +16,20 @@ Traditional AST-based SAST tools like Semgrep and CodeQL excel at deterministic,
 
 `snag` is built as a lightweight **pre-commit second pair of eyes**:
 
-- **Zero Bloat:** Only one runtime dependency (`google-genai`). No third-party packages for `.env` loading, ANSI colors, diff previews, i18n, or SARIF generation.
+- **Zero Bloat:** Only one runtime dependency (`google-genai`). No third-party packages for `.env` loading, ANSI colors, diff previews, i18n, SARIF generation, or local Ollama HTTP calls (`urllib.request`).
+- **100% Offline Mode (`--ollama`):** Run completely locally against Ollama (`qwen2.5-coder:7b` or any model via `--model`) so sensitive source code never leaves your machine.
+- **Git-Optional Scanning (`--path`):** Scan any single file or directory directly without needing a `.git` repository (automatically skips `node_modules`, `.venv`, lockfiles, minified bundles, and binary assets).
 - **Hybrid SAST + Retry:** Runs a deterministic local regex pre-scan on added lines (`+`) and passes hints alongside the diff. If local heuristics flag a suspicious pattern and the model returns clean, `snag` automatically triggers a strict second-pass verification to reduce false negatives.
 - **OWASP LLM01 Defense:** Wraps diffs inside strict `<untrusted_git_diff>` boundaries and detects indirect prompt-injection attempts (`APPSEC-PROMPT-INJECTION`) hidden inside code comments or strings.
-- **Interactive Auto-Fix & Offline `--undo`:** Shows colorized unified diff previews before modifying files. Every patch creates a base64 byte-exact snapshot inside `.git/snag-last-backup.json` (preserving CRLF/LF line endings and unrelated unstaged edits) so `snag --undo` works instantly and offline.
+- **Interactive Auto-Fix & Offline `--undo`:** Shows colorized unified diff previews before modifying files. Every patch creates a base64 byte-exact snapshot inside `.git/snag-last-backup.json` (or `.snag-last-backup.json` in non-Git folders), preserving CRLF/LF line endings and unrelated edits.
 - **CI/CD Ready:** Exports structured **JSON** and **SARIF 2.1.0** reports for GitHub Code Scanning.
-- **Cross-Platform & Multilingual:** Handles Windows CRLF diff noise (`--ignore-cr-at-eol`), scans from the Git repository root regardless of your current subdirectory, and supports persistent English (`en`) and Turkish (`tr`) UI.
+- **Cross-Platform & Multilingual:** Handles Windows CRLF diff noise (`--ignore-cr-at-eol`), safe Windows self-updating (`--update`), and persistent English (`en`) / Turkish (`tr`) UI.
 
 ---
 
 ## Installation
 
-Requires **Python 3.10+** and Git.
+Requires **Python 3.10+**.
 
 ```bash
 pip install git+https://github.com/acimisk/snag.git
@@ -39,24 +43,34 @@ cd snag
 pip install -e ".[dev]"
 ```
 
-### API Key Setup
+### API Key Setup (Gemini Mode)
 
-Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) and set it as an environment variable or place it in a `.env` file in your project root:
+Get a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) and save it directly into `snag`'s private local config (`~/.config/snag/config.json`):
 
 ```bash
-export GEMINI_API_KEY="your-api-key-here"
+snag --set-key
 ```
+
+Alternatively, set `GEMINI_API_KEY` in your shell or `.env` file. For **100% offline** usage with `--ollama`, no API key is required.
 
 ---
 
 ## Usage
 
 ```bash
-# Scan unstaged changes in the current repository
+# Scan unstaged changes in the current Git repository
 snag
 
 # Scan staged changes only (ideal for pre-commit hooks)
 snag --staged
+
+# Scan a specific file or directory without Git
+snag --path auth.service.js --fix
+snag --path src/
+
+# Scan 100% offline using a local Ollama server
+snag --ollama
+snag --ollama --model deepseek-coder-v2:16b --fix
 
 # Scan and interactively apply suggested security patches
 snag --fix
@@ -64,7 +78,7 @@ snag --fix
 # Roll back the last applied patches (offline, byte-exact)
 snag --undo
 
-# Fail with a non-zero exit code on any finding (including LOW/MEDIUM)
+# Fail with exit code 1 if HIGH or CRITICAL findings are detected
 snag --staged --strict
 
 # Export a SARIF 2.1.0 report for GitHub Code Scanning or VS Code SARIF Viewer
@@ -89,52 +103,21 @@ snag --version
 
 | Flag | Description |
 | :--- | :--- |
+| `--path PATH` | Scan a specific file or directory directly without requiring a Git repository. |
 | `--staged` | Scan staged (`git diff --cached`) changes instead of unstaged changes. |
+| `--ollama` | Run 100% offline using a local Ollama server instead of Gemini API. |
+| `--model MODEL` | Override the LLM model name (default: `gemini-3.5-flash-lite` or `qwen2.5-coder:7b` with `--ollama`). |
+| `--ollama-url URL` | Base URL for local Ollama server (default: `http://localhost:11434` or `OLLAMA_HOST`). |
 | `--fix` | Interactively preview and apply suggested patches to affected files. |
 | `--undo` | Restore files to their exact pre-patch state (works offline without an API key). |
-| `--strict` | Exit with code `1` on any severity level (default fails on `HIGH` / `CRITICAL`). |
+| `--strict` | Exit with code `1` if `HIGH` or `CRITICAL` findings are detected. |
 | `--format {text,json,sarif}` | Output format (default: `text`). |
 | `-o, --output PATH` | Write report output directly to a file. |
 | `--lang [en\|tr]` | List available languages, set the persistent default, or override for a single run (`SNAG_LANG` also supported). |
+| `--set-key` | Save your Gemini API key securely into `~/.config/snag/config.json`. |
 | `--no-color` | Disable ANSI terminal colors. |
-| `--update` | Self-update via `git pull --ff-only` (editable install) or `pip install --upgrade` (standard install). |
+| `--update` | Self-update via `git pull --ff-only` (editable install) or `pip install --upgrade` (standard install, Windows-safe). |
 | `-V, --version` | Print the installed version and exit. |
-
----
-
-## Example Output
-
-```text
-🔍 [snag] Running AppSec scan... (unstaged, 2848 chars)
-──────────────────────────────────────────────────────────────────────────────────
- 2 FINDINGS DETECTED  [CRITICAL]  (1 CRITICAL · 1 HIGH)
-──────────────────────────────────────────────────────────────────────────────────
-
-1. [CRITICAL] Injection (APPSEC-SQLI)
-   Location : backend/src/modules/auth/auth.service.js:40
-   Issue    : SQL Injection vulnerability introduced by using a template literal
-              instead of a parameterized query.
-   Fix      : Use a parameterized query ($1).
-   Preview  :
-   │ @@ -38,5 +38,5 @@
-   │  async function findByEmail(email) {
-   │ -  const { rows } = await db.query(`SELECT * FROM users WHERE email = '${email}'`);
-   │ +  const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
-   │    return rows[0] || null;
-   │  }
-
-2. [HIGH] Hardcoded Secrets (APPSEC-SECRET)
-   Location : backend/src/modules/auth/auth.service.js:27
-   Issue    : Hardcoded fallback secret defined in JWT signing logic.
-   Fix      : Remove the fallback secret and require process.env.JWT_SECRET.
-
-──────────────────────────────────────────────────────────────────────────────────
-Apply these 2 patches to files? (y/n): y
-✔ Patch applied: backend/src/modules/auth/auth.service.js
-✔ Patch applied: backend/src/modules/auth/auth.service.js
-
-✔ 2/2 patches applied. Review with: `git diff` | Roll back with: `snag --undo`
-```
 
 ---
 
@@ -145,7 +128,7 @@ Block commits automatically when `HIGH` or `CRITICAL` issues are found in staged
 ```bash
 cat << 'EOF' > .git/hooks/pre-commit
 #!/usr/bin/env bash
-snag --staged
+snag --staged --strict
 EOF
 chmod +x .git/hooks/pre-commit
 ```
@@ -178,7 +161,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install snag
-        run: pip install git+[https://github.com/acimisk/snag.git](https://github.com/acimisk/snag.git)
+        run: pip install git+https://github.com/acimisk/snag.git
 
       - name: Run snag (SARIF)
         env:
@@ -204,6 +187,12 @@ pytest -v
 
 ## Limitations & Design Trade-offs
 
-- **Diff-scoped context:** `snag` analyzes `git diff` hunks (`-U5`) rather than building a whole-repository AST or cross-file taint graph. It complements — rather than replaces — deterministic SAST engines like Semgrep or CodeQL.
-- **External API:** Diffs are sent to the Gemini API (`gemini-3.5-flash-lite`). Do not use on proprietary codebases where sending source diffs to an external LLM API violates data-handling policies.
+- **Diff-scoped context:** `snag` analyzes `git diff` hunks (`-U5`) or targeted `--path` files rather than building a whole-repository AST or cross-file taint graph. It complements — rather than replaces — deterministic SAST engines like Semgrep or CodeQL.
+- **External vs. local LLM:** In default Gemini mode, diffs are sent to the Gemini API (`gemini-3.5-flash-lite`). For proprietary codebases where source code cannot leave your machine, use `--ollama`.
 - **Best-effort determinism:** Uses `temperature=0.0`, `seed=42`, structured JSON schemas, and local regex pre-scanning with retry to maximize consistency, though LLM outputs can still vary slightly across runs.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
