@@ -703,6 +703,21 @@ def format_patch_preview(
     return "\n".join(rendered), True
 
 
+def sanitize_patch(patch: dict | None) -> dict | None:
+    """Drop empty or no-op patches (including CRLF-only differences)."""
+    if not isinstance(patch, dict):
+        return None
+    original = patch.get("original")
+    replacement = patch.get("replacement")
+    if not isinstance(original, str) or not isinstance(replacement, str):
+        return None
+    if not original.strip():
+        return None
+    if original.replace("\r\n", "\n") == replacement.replace("\r\n", "\n"):
+        return None
+    return {"original": original, "replacement": replacement}
+
+
 def normalize_analysis_result(raw_result: dict) -> dict:
     """Model çıktısını doğrular, tekilleştirir, sıralar ve severity alanını tutarlı yapar."""
     findings_raw = raw_result.get("findings") or []
@@ -718,6 +733,10 @@ def normalize_analysis_result(raw_result: dict) -> dict:
         issue = str(item.get("issue", "")).strip()
         search_block = str(item.get("search", ""))
         replace_block = str(item.get("replace", ""))
+        sanitized = sanitize_patch({"original": search_block, "replacement": replace_block})
+        if sanitized is None:
+            search_block = ""
+            replace_block = ""
         if not rel_file or not issue:
             continue
 
@@ -1164,6 +1183,15 @@ def _call_gemini_analysis(
     return normalize_analysis_result(json.loads(raw_text))
 
 
+PATCH_SAFETY_RULES = """
+Strict patch rules:
+- Every patch MUST produce valid, syntactically complete code in the target language.
+- NEVER comment out or replace only the opening line of a multi-line statement or template literal (e.g., `el.innerHTML = \\`...\\``) while leaving raw HTML/code dangling.
+- NEVER silently delete functional UI controls or business logic (e.g., removing a delete button instead of refactoring an inline `onclick` handler).
+- NEVER emit a no-op patch where `original` equals `replacement`. If a safe, complete drop-in patch cannot be constructed from the visible diff context, omit `patch` (set it to null) and explain the fix in `fix` only.
+"""
+
+
 def analyze_diff(
     client: genai.Client, diff_text: str, lang: str = DEFAULT_LANG
 ) -> dict:
@@ -1206,6 +1234,7 @@ def analyze_diff(
         "- 'replace' must be the safe fixed code preserving the same indentation (empty string '' to delete).\n"
         f"- Write 'issue' and 'fix' clearly and concisely in {output_lang_name}.\n"
         "- If no issues exist, return has_issues=false, severity='NONE', findings=[]."
+        f"{PATCH_SAFETY_RULES}"
     )
 
     local_hints = detect_local_hints(diff_text)

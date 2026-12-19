@@ -377,3 +377,14 @@ def test_version_flag(capsys, monkeypatch):
 
     assert exc.value.code == 0
     assert capsys.readouterr().out.strip() == "snag 0.2.0"
+
+
+def test_sanitize_patch_drops_noop_and_empty():
+    assert cli.sanitize_patch(None) is None
+    assert cli.sanitize_patch({"original": "", "replacement": "x"}) is None
+    assert cli.sanitize_patch({"original": "const x = 1;", "replacement": "const x = 1;"}) is None
+    assert cli.sanitize_patch({"original": "a\r\nb", "replacement": "a\nb"}) is None
+    assert cli.sanitize_patch({"original": "const x = 1;", "replacement": "const x = 2;"}) == {
+        "original": "const x = 1;",
+        "replacement": "const x = 2;",
+    }
