@@ -532,3 +532,18 @@ def test_build_path_diff_directory_skips_ignored_and_binary(tmp_path):
 def test_get_backup_path_non_git_directory(tmp_path):
     backup_path = cli.get_backup_path(tmp_path)
     assert backup_path == tmp_path / f".{cli.BACKUP_FILENAME}"
+
+
+def test_detect_local_hints_catches_crypto_path_traversal_and_ssrf():
+    diff = (
+        "diff --git a/sec.js b/sec.js\n"
+        "+++ b/sec.js\n"
+        "+const h = crypto.createHash('md5').update(pw).digest('hex');\n"
+        "+res.sendFile(path.resolve('ftp/', req.params.file));\n"
+        "+const resp = await fetch(req.body.imageUrl);\n"
+    )
+    hints = cli.detect_local_hints(diff)
+    rule_ids = {h["rule_id"] for h in hints}
+    assert "APPSEC-CRYPTO" in rule_ids
+    assert "APPSEC-PATH-TRAVERSAL" in rule_ids
+    assert "APPSEC-SSRF" in rule_ids

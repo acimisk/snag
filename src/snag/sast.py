@@ -72,6 +72,27 @@ LOCAL_SAST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "APPSEC-LEAK",
         re.compile(r"(console\.log\s*\(.*req\.headers)", re.IGNORECASE),
     ),
+    (
+        "APPSEC-CRYPTO",
+        re.compile(
+            r"(createHash\s*\(\s*['\"](?:md5|sha1)['\"]|hashlib\.(?:md5|sha1)\s*\(|\bAES-\d+-ECB\b|\bcreateCipher\s*\()",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "APPSEC-PATH-TRAVERSAL",
+        re.compile(
+            r"(path\.(?:resolve|join)\s*\([^)]*(?:req\.|params|query|file|filename)|sendFile\s*\([^)]*(?:req\.|params|query))",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "APPSEC-SSRF",
+        re.compile(
+            r"((?:fetch|axios\.(?:get|post)|requests\.(?:get|post)|urllib\.request\.urlopen)\s*\(\s*(?:req\.|request\.|url\b|targetUrl|imageUrl))",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 ANALYSIS_RESPONSE_SCHEMA = types.Schema(
@@ -585,7 +606,10 @@ def analyze_diff(
         "instead of jwt.verify), broken access control.\n"
         "5. Critical Bugs & Leaks (rule_id: APPSEC-BUG / APPSEC-LEAK): Stray garbage lines breaking "
         "syntax (e.g., 'asdasd'), crash risks, inverted security logic, or debug logs leaking "
-        "sensitive data (req.headers, tokens, passwords).\n\n"
+        "sensitive data (req.headers, tokens, passwords).\n"
+        "6. Weak Crypto, Path Traversal & SSRF (rule_id: APPSEC-CRYPTO / APPSEC-PATH-TRAVERSAL / APPSEC-SSRF): "
+        "Weak hashing or ciphers (MD5, SHA-1, ECB mode, deprecated createCipher), unsanitized user paths in "
+        "file reads/sendFile/path.resolve, or unvalidated user-controlled URLs passed to server-side HTTP clients.\n\n"
         "STRICT OUTPUT RULES:\n"
         "- Emit a SEPARATE finding object for each distinct vulnerability or critical bug.\n"
         "- Audit ALL changed files (backend, frontend, config, etc.).\n"
